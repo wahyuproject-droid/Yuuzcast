@@ -67,26 +67,26 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
    let _=s.set_nodelay(true);let _=s.set_read_timeout(Some(Duration::from_millis(400)));let _=s.set_write_timeout(Some(Duration::from_secs(3)));
    let mut hello=[0u8;36];hello[..4].copy_from_slice(b"YUZ2");hello[4..].copy_from_slice(&token);s.write_all(&hello).map_err(|e|e.to_string())?;
    let mut head=[0u8;4];exact(&mut s,&mut head,&stop,Duration::from_secs(40)).map_err(|e|e.to_string())?;
-   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 3.4".into()});}
+   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.1".into()});}
    exact(&mut s,&mut token,&stop,Duration::from_secs(4)).map_err(|e|e.to_string())?;paired=true;
    let mut d=Decoder::new().map_err(|e|e.to_string())?;
    let _=tx.send(Event::Status("Connected | Esc to disconnect".into()));
-   let mut body=Vec::with_capacity(256*1024);let mut rgb=Vec::new();let mut spare=Vec::new();let mut waiting_key=true;
+   let mut body=Vec::with_capacity(256*1024);let mut rgb=Vec::new();let mut spare=Vec::new();let mut waiting_key=true;let mut received=0u64;let mut errors=0u64;let mut displayed=0u64;let mut last_report=Instant::now();
    while !stop.load(Ordering::Relaxed){
     exact(&mut s,&mut head,&stop,Duration::from_secs(10)).map_err(|e|e.to_string())?;
     let n=packet_len(head).map_err(|e|e.to_string())?;body.resize(n,0);exact(&mut s,&mut body,&stop,Duration::from_secs(10)).map_err(|e|e.to_string())?;
-    match body[0]{
+    if last_report.elapsed()>Duration::from_secs(2)&&displayed==0{let _=tx.send(Event::Status(format!("Waiting video | packets {} | decode errors {}",received,errors)));last_report=Instant::now();} match body[0]{
      1|2=>{
-      if waiting_key&&body[0]!=1{continue}if body[0]==1{waiting_key=false;}
+      received+=1;if waiting_key&&body[0]!=1{continue}if body[0]==1{waiting_key=false;}
       match d.decode(&body[9..]){
        Ok(Some(y))=>{
-        let(w,h)=y.dimensions();if w==0||h==0||w>4096||h>4096||w*h>4096*2160{return Err("Unsupported resolution".into())}
+        displayed+=1;let(w,h)=y.dimensions();if w==0||h==0||w>4096||h>4096||w*h>4096*2160{return Err("Unsupported resolution".into())}
         rgb.resize(w*h*3,0);y.write_rgb8(&mut rgb);
         spare.resize(w*h,0);for (p,c) in spare.iter_mut().zip(rgb.chunks_exact(3)){*p=((c[0] as u32)<<16)|((c[1] as u32)<<8)|(c[2] as u32);}
         if let Ok(mut slot)=latest.lock(){let old=slot.replace(Frame{w,h,pixels:std::mem::take(&mut spare)});if let Some(old)=old{spare=old.pixels;}}
        },
        Ok(None)=>{},
-       Err(_)=>{waiting_key=true;d=Decoder::new().map_err(|e|e.to_string())?;}
+       Err(e)=>{errors+=1;if displayed==0&&errors%5==1{let _=tx.send(Event::Status(format!("H264 error {}: {}",errors,e)));}if errors%12==0{waiting_key=true;d=Decoder::new().map_err(|e|e.to_string())?;}}
       }
      },
      3=>{if let Ok(mut a)=audio.lock(){for c in body[9..].chunks_exact(2){a.push_back(i16::from_le_bytes([c[0],c[1]]));}let max=19200;while a.len()>max{a.pop_front();a.pop_front();}}},
@@ -105,7 +105,7 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
 fn rect(buf:&mut[u32],x:usize,y:usize,w:usize,h:usize,c:u32){for yy in y..(y+h).min(H){let start=yy*W+x.min(W);let end=yy*W+(x+w).min(W);buf[start..end].fill(c)}}
 fn label(buf:&mut[u32],x:usize,y:usize,s:&str,scale:usize,c:u32){for (i,ch) in s.chars().enumerate(){let xx=x+i*8*scale;if xx+8*scale>W{break}if let Some(g)=BASIC_FONTS.get(ch){for (row,bits) in g.iter().enumerate(){for bit in 0..8{if bits&(1<<bit)!=0{rect(buf,xx+bit*scale,y+row*scale,scale,scale,c)}}}}}}
 fn main(){
- let mut win=match Window::new("YuuZCast Rust 4.0 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
+ let mut win=match Window::new("YuuZCast Rust 4.1 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
  win.set_target_fps(60);
  let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));discover(tx.clone(),quit.clone());
  let audio:Audio=Arc::new(Mutex::new(VecDeque::with_capacity(20000)));let stream=audio_stream(audio.clone()).ok();let latest:Latest=Arc::new(Mutex::new(None));
@@ -128,14 +128,14 @@ fn main(){
    if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}
    continue
   }
-  buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.0",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
+  buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.1",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
   label(&mut buf,24,114,"AVAILABLE PHONES (CLICK TO CONNECT)",1,0x9fb0bf);
   for (i,(p,_)) in peers.iter().take(4).enumerate(){let y=132+i*40;rect(&mut buf,24,y,672,34,0x242d34);label(&mut buf,36,y+11,&format!("{}  -  {}",p.name,p.ip),1,0xdce8ef);}
   if peers.is_empty(){label(&mut buf,36,149,"No device yet. Start mirroring on phone.",1,0xa5b5c2);}
   label(&mut buf,24,305,"MANUAL IP (LAN / USB GATEWAY / VPN)",1,0x9fb0bf);
   rect(&mut buf,24,322,490,44,0x252c35);label(&mut buf,36,336,if input.is_empty(){"Type phone IP"}else{&input},2,0xe6edf4);rect(&mut buf,530,322,166,44,0x87d9bf);label(&mut buf,544,336,"CONNECT",2,0x142720);
   label(&mut buf,24,382,&status,1,0xe6edf4);label(&mut buf,24,402,if stream.is_some(){"Audio ready | USB requires tethering | Esc to stop"}else{"Audio output unavailable | USB requires tethering"},1,0x91a5b1);
-  win.set_title("YuuZCast Rust 4.0 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
+  win.set_title("YuuZCast Rust 4.1 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
  }
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
 }
