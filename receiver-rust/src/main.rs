@@ -140,3 +140,5 @@ fn main(){
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
 }
 #[cfg(test)] mod tests{use super::*;#[test]fn lengths(){assert_eq!(packet_len(9u32.to_be_bytes()).unwrap(),9);assert!(packet_len(8u32.to_be_bytes()).is_err());assert!(packet_len(u32::MAX.to_be_bytes()).is_err());}#[test]fn addresses(){assert!(local_ip("192.168.42.129".parse().unwrap()));assert!(local_ip("100.64.0.1".parse().unwrap()));assert!(!local_ip("8.8.8.8".parse().unwrap()));}}
+
+#[cfg(test)] mod video_tests {use super::*;#[test]fn decode_baseline_picture(){let packet:[u8;67]=[0,0,0,1,103,66,192,10,220,71,176,17,0,0,3,0,1,0,0,3,0,60,143,18,39,128,0,0,0,1,104,206,15,44,128,0,0,1,101,136,132,4,188,70,40,0,10,139,199,0,1,40,216,224,0,47,173,39,39,39,93,117,215,93,117,215,128];let mut d=Decoder::new().unwrap();let y=d.decode(&packet).expect("H264 decode failed").expect("no picture from IDR");assert_eq!(y.dimensions(),(64,48));let mut rgb=vec![0u8;64*48*3];y.write_rgb8(&mut rgb);assert!(rgb[0]>rgb[1].saturating_add(80));}}
