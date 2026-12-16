@@ -25,11 +25,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item receiver-rust/target/release/yuuzcast-rust.exe dist/YuuZCast-Rust-v4.exe
+          Copy-Item receiver-rust/target/release/yuuzcast-rust.exe dist/YuuZCast-Rust-v4.1.exe
           Copy-Item receiver-rust/README.md dist/README.md
-          Get-FileHash dist/YuuZCast-Rust-v4.exe -Algorithm SHA256
+          Get-FileHash dist/YuuZCast-Rust-v4.1.exe -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: YuuZCast-Rust-Windows
+          name: YuuZCast-Rust-Windows-v4.1
           path: dist/
           if-no-files-found: error
