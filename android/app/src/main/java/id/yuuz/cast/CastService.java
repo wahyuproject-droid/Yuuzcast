@@ -1,0 +1,50 @@
+package id.yuuz.cast;
+import android.app.*;
+import android.content.*;
+import android.content.pm.ServiceInfo;
+import android.hardware.display.*;
+import android.media.*;
+import android.media.projection.*;
+import android.os.*;
+import android.util.DisplayMetrics;
+import android.view.*;
+import java.io.*;
+import java.net.*;
+import java.nio.*;
+import java.security.SecureRandom;
+import java.util.concurrent.*;
+
+public class CastService extends Service {
+    static volatile boolean running=false; static volatile String status="IDLE", pin="", audioStatus="";
+    private volatile boolean active; private MediaProjection projection; private VirtualDisplay display; private MediaCodec codec; private Surface surface; private AudioRecord recorder; private ServerSocket server; private volatile Client client; private final Handler main=new Handler(Looper.getMainLooper());
+    private Thread acceptThread, videoThread, audioThread; private int fps, width,height,bitrate; private byte[] config=new byte[0];
+    private final class Client { final Socket socket; final ArrayBlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(12); volatile boolean open=true; volatile boolean needKey=true; Client(Socket s){socket=s;} void close(){open=false;try{socket.close();}catch(Exception ignored){}if(client==this)client=null;} }
+    @Override public IBinder onBind(Intent i){return null;}
+    @Override public int onStartCommand(Intent intent,int flags,int startId){if(intent!=null&&"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}if(active)return START_NOT_STICKY;if(intent==null){stopSelf();return START_NOT_STICKY;}
+        try{NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("cast","Screen mirroring",NotificationManager.IMPORTANCE_LOW));PendingIntent stop=PendingIntent.getService(this,7,new Intent(this,CastService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification note=new Notification.Builder(this,"cast").setSmallIcon(R.drawable.logo).setContentTitle("YuuZCast Lite").setContentText("Screen sharing active").setOngoing(true).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
+        startForeground(1,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        Intent data= intent.getParcelableExtra("data"); if(data==null)throw new IllegalArgumentException("Izin capture tidak tersedia");
+        projection=getSystemService(MediaProjectionManager.class).getMediaProjection(intent.getIntExtra("result",0),data); if(projection==null)throw new IllegalStateException("Projection unavailable");
+        projection.registerCallback(new MediaProjection.Callback(){@Override public void onStop(){stopSelf();}},main);
+        int q=Math.max(0,Math.min(4,intent.getIntExtra("quality",1)));int[] sizes={480,720,720,1080,1080}, rates={30,30,60,30,60}, bits={2000000,4000000,6000000,8000000,12000000};fps=rates[q];bitrate=bits[q];
+        DisplayMetrics dm=new DisplayMetrics();getSystemService(WindowManager.class).getDefaultDisplay().getRealMetrics(dm);boolean portrait=intent.getBooleanExtra("portrait",false);int small=Math.min(dm.widthPixels,dm.heightPixels),large=Math.max(dm.widthPixels,dm.heightPixels);int shortSide=Math.min(sizes[q],small);shortSide=Math.min(shortSide,(int)(1920.0*small/large));shortSide=Math.max(16,shortSide/16*16);int longSide=Math.max(16,(int)((double)shortSide*large/small)/16*16);width=portrait?shortSide:longSide;height=portrait?longSide:shortSide;
+        MediaFormat f=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height);f.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);f.setInteger(MediaFormat.KEY_BIT_RATE,bitrate);f.setInteger(MediaFormat.KEY_FRAME_RATE,fps);f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1);f.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);f.setInteger(MediaFormat.KEY_MAX_B_FRAMES,0);
+        codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);codec.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);surface=codec.createInputSurface();codec.start();
+        display=projection.createVirtualDisplay("YuuZCast",width,height,dm.densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,surface,null,main);
+        pin=String.format(java.util.Locale.US,"%08d",new SecureRandom().nextInt(100000000));server=new ServerSocket();server.setReuseAddress(true);server.bind(new InetSocketAddress(8765));active=true;running=true;status="READY • "+width+" × "+height+" / "+fps+" FPS";audioStatus="Audio OFF";
+        acceptThread=new Thread(this::acceptLoop,"cast-network");videoThread=new Thread(this::videoLoop,"cast-video");acceptThread.start();videoThread.start();if(intent.getBooleanExtra("audio",false))startAudio();
+        }catch(Exception e){status="ERROR: "+e.getMessage();stopSelf();}return START_NOT_STICKY;
+    }
+    private void acceptLoop(){while(active){Socket s=null;try{s=server.accept();if(!s.getInetAddress().isSiteLocalAddress()){s.close();continue;}s.setSoTimeout(3000);s.setTcpNoDelay(true);s.setSendBufferSize(65536);DataInputStream in=new DataInputStream(s.getInputStream());byte[] auth=new byte[12];in.readFully(auth);if(!new String(auth,java.nio.charset.StandardCharsets.US_ASCII).equals("YUZ1"+pin)){s.close();continue;}s.setSoTimeout(0);Client old=client;if(old!=null)old.close();Client c=new Client(s);DataOutputStream out=new DataOutputStream(new BufferedOutputStream(s.getOutputStream(),16384));out.writeBytes("YUZ1");out.flush();client=c;new Thread(()->writeLoop(c,out),"cast-client").start();requestKey();}catch(Exception e){if(s!=null)try{s.close();}catch(Exception ignored){}}}}
+    private void writeLoop(Client c,DataOutputStream out){try{while(active&&c.open){byte[] p=c.queue.poll(2,TimeUnit.SECONDS);if(p!=null){out.writeInt(p.length);out.write(p);out.flush();}}}catch(Exception ignored){}finally{c.close();}}
+    private void requestKey(){try{Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);codec.setParameters(b);}catch(Exception ignored){}}
+    private void send(int type,long timestamp,byte[] payload){Client c=client;if(c==null||!c.open)return;if(type==2&&c.needKey)return;if(type==1)c.needKey=false;byte[] p=ByteBuffer.allocate(9+payload.length).put((byte)type).putLong(timestamp).put(payload).array();if(!c.queue.offer(p)){if(type==3)return;c.close();}}
+    private static byte[] bytes(ByteBuffer b){if(b==null)return new byte[0];ByteBuffer d=b.duplicate();byte[] x=new byte[d.remaining()];d.get(x);return x;}
+    private static byte[] concat(byte[] a,byte[] b){byte[] x=new byte[a.length+b.length];System.arraycopy(a,0,x,0,a.length);System.arraycopy(b,0,x,a.length,b.length);return x;}
+    private static byte[] annex(byte[] data){if(data.length<4)return data;if(data[0]==0&&data[1]==0&&(data[2]==1||(data[2]==0&&data[3]==1)))return data;ByteBuffer b=ByteBuffer.wrap(data);ByteArrayOutputStream o=new ByteArrayOutputStream();while(b.remaining()>=4){int n=b.getInt();if(n<=0||n>b.remaining())return concat(new byte[]{0,0,0,1},data);o.write(0);o.write(0);o.write(0);o.write(1);o.write(data,b.position(),n);b.position(b.position()+n);}return b.hasRemaining()?concat(new byte[]{0,0,0,1},data):o.toByteArray();}
+    private void videoLoop(){MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();try{while(active){int i=codec.dequeueOutputBuffer(info,10000);if(i==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){MediaFormat f=codec.getOutputFormat();config=concat(annex(bytes(f.getByteBuffer("csd-0"))),annex(bytes(f.getByteBuffer("csd-1"))));continue;}if(i<0)continue;try{ByteBuffer b=codec.getOutputBuffer(i);if(b==null||info.size==0)continue;b.position(info.offset);b.limit(info.offset+info.size);byte[] p=annex(bytes(b));if((info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)!=0){config=p;continue;}boolean key=(info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0;if(key)p=concat(config,p);send(key?1:2,info.presentationTimeUs,p);}finally{codec.releaseOutputBuffer(i,false);}}}catch(Exception e){if(active){status="VIDEO ERROR: "+e.getMessage();main.post(this::stopSelf);}}}
+    private void startAudio(){try{AudioPlaybackCaptureConfiguration cfg=new AudioPlaybackCaptureConfiguration.Builder(projection).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();AudioFormat f=new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();int min=AudioRecord.getMinBufferSize(48000,AudioFormat.CHANNEL_IN_STEREO,AudioFormat.ENCODING_PCM_16BIT);recorder=new AudioRecord.Builder().setAudioPlaybackCaptureConfig(cfg).setAudioFormat(f).setBufferSizeInBytes(Math.max(min*2,8192)).build();recorder.startRecording();audioStatus="Audio internal ON";audioThread=new Thread(()->{byte[] buf=new byte[3840];while(active){int n=recorder.read(buf,0,buf.length);if(n>0)send(3,System.nanoTime()/1000,java.util.Arrays.copyOf(buf,n));else if(n<0)break;}},"cast-audio");audioThread.start();}catch(Exception e){audioStatus="Audio tidak tersedia: "+e.getMessage();}}
+    @Override public void onDestroy(){active=false;running=false;if(client!=null)client.close();if(server!=null)try{server.close();}catch(Exception ignored){}if(recorder!=null)try{recorder.stop();}catch(Exception ignored){}if(display!=null)display.release();join(videoThread);join(audioThread);if(recorder!=null)recorder.release();if(codec!=null){try{codec.stop();}catch(Exception ignored){}codec.release();}if(surface!=null)surface.release();if(projection!=null)projection.stop();if(!status.contains("ERROR"))status="IDLE";pin="";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+    private void join(Thread t){if(t!=null)try{t.join(400);}catch(InterruptedException ignored){Thread.currentThread().interrupt();}}
+}
