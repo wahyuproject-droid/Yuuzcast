@@ -67,7 +67,7 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
    let _=s.set_nodelay(true);let _=s.set_read_timeout(Some(Duration::from_millis(400)));let _=s.set_write_timeout(Some(Duration::from_secs(3)));
    let mut hello=[0u8;36];hello[..4].copy_from_slice(b"YUZ2");hello[4..].copy_from_slice(&token);s.write_all(&hello).map_err(|e|e.to_string())?;
    let mut head=[0u8;4];exact(&mut s,&mut head,&stop,Duration::from_secs(40)).map_err(|e|e.to_string())?;
-   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.3".into()});}
+   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.4".into()});}
    exact(&mut s,&mut token,&stop,Duration::from_secs(4)).map_err(|e|e.to_string())?;paired=true;
    let mut d=Decoder::new().map_err(|e|e.to_string())?;
    let _=tx.send(Event::Status("Connected | Esc to disconnect".into()));
@@ -140,7 +140,7 @@ fn fit_window(win:&Window,w:usize,h:usize){
 fn fit_window(_win:&Window,_w:usize,_h:usize){}
 
 fn main(){
- let mut win=match Window::new("YuuZCast Rust 4.3 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
+ let mut win=match Window::new("YuuZCast Rust 4.4 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
  win.set_target_fps(60);
  let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));discover(tx.clone(),quit.clone());
  let audio:Audio=Arc::new(Mutex::new(VecDeque::with_capacity(20000)));let stream=audio_stream(audio.clone()).ok();let latest:Latest=Arc::new(Mutex::new(None));
@@ -159,18 +159,18 @@ fn main(){
   }
   let mut new_frame=false;if let Ok(mut f)=latest.try_lock(){if let Some(new)=f.take(){frame=Some(new);new_frame=true;}}
   if cancel.is_some()&&frame.is_some(){
-   let f=frame.as_ref().unwrap();let source=(f.w,f.h);let refit=win.is_key_pressed(Key::F2,KeyRepeat::No);if !video_mode||source_size!=source||refit{fit_window(&win,f.w,f.h);source_size=source;video_mode=true;}let size=win.get_size();if new_frame&&last_size!=size||last_size!=(size.0,size.1){win.set_title(&format!("YuuZCast HD | source {}x{} | window {}x{} | F2 fit",f.w,f.h,size.0,size.1));}
+   let f=frame.as_ref().unwrap();let source=(f.w,f.h);let refit=win.is_key_pressed(Key::F2,KeyRepeat::No);if !video_mode||source_size!=source||refit{fit_window(&win,f.w,f.h);source_size=source;video_mode=true;}let size=win.get_size();if last_size!=size{win.set_title(&format!("YuuZCast HD | source {}x{} | window {}x{} | F2 fit",f.w,f.h,size.0,size.1));}
    if new_frame||last_size!=size{last_size=size;if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}}else{win.update();}
    continue
   }
-  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.3",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
+  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.4",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
   label(&mut buf,24,114,"AVAILABLE PHONES (CLICK TO CONNECT)",1,0x9fb0bf);
   for (i,(p,_)) in peers.iter().take(4).enumerate(){let y=132+i*40;rect(&mut buf,24,y,672,34,0x242d34);label(&mut buf,36,y+11,&format!("{}  -  {}",p.name,p.ip),1,0xdce8ef);}
   if peers.is_empty(){label(&mut buf,36,149,"No device yet. Start mirroring on phone.",1,0xa5b5c2);}
   label(&mut buf,24,305,"MANUAL IP (LAN / USB GATEWAY / VPN)",1,0x9fb0bf);
   rect(&mut buf,24,322,490,44,0x252c35);label(&mut buf,36,336,if input.is_empty(){"Type phone IP"}else{&input},2,0xe6edf4);rect(&mut buf,530,322,166,44,0x87d9bf);label(&mut buf,544,336,"CONNECT",2,0x142720);
   label(&mut buf,24,382,&status,1,0xe6edf4);label(&mut buf,24,402,if stream.is_some(){"Audio ready | USB requires tethering | Esc to stop"}else{"Audio output unavailable | USB requires tethering"},1,0x91a5b1);
-  win.set_title("YuuZCast Rust 4.3 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
+  win.set_title("YuuZCast Rust 4.4 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
  }
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
 }
