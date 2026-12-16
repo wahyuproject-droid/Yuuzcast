@@ -67,7 +67,7 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
    let _=s.set_nodelay(true);let _=s.set_read_timeout(Some(Duration::from_millis(400)));let _=s.set_write_timeout(Some(Duration::from_secs(3)));
    let mut hello=[0u8;36];hello[..4].copy_from_slice(b"YUZ2");hello[4..].copy_from_slice(&token);s.write_all(&hello).map_err(|e|e.to_string())?;
    let mut head=[0u8;4];exact(&mut s,&mut head,&stop,Duration::from_secs(40)).map_err(|e|e.to_string())?;
-   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.2".into()});}
+   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.3".into()});}
    exact(&mut s,&mut token,&stop,Duration::from_secs(4)).map_err(|e|e.to_string())?;paired=true;
    let mut d=Decoder::new().map_err(|e|e.to_string())?;
    let _=tx.send(Event::Status("Connected | Esc to disconnect".into()));
@@ -104,13 +104,48 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
 }
 fn rect(buf:&mut[u32],x:usize,y:usize,w:usize,h:usize,c:u32){for yy in y..(y+h).min(H){let start=yy*W+x.min(W);let end=yy*W+(x+w).min(W);buf[start..end].fill(c)}}
 fn label(buf:&mut[u32],x:usize,y:usize,s:&str,scale:usize,c:u32){for (i,ch) in s.chars().enumerate(){let xx=x+i*8*scale;if xx+8*scale>W{break}if let Some(g)=BASIC_FONTS.get(ch){for (row,bits) in g.iter().enumerate(){for bit in 0..8{if bits&(1<<bit)!=0{rect(buf,xx+bit*scale,y+row*scale,scale,scale,c)}}}}}}
+
+fn fit_video_size(w:usize,h:usize,max_w:usize,max_h:usize)->(usize,usize){
+ if w==0||h==0||max_w==0||max_h==0{return (1,1)}
+ let scale=1.0f64.min(max_w as f64/w as f64).min(max_h as f64/h as f64);
+ (((w as f64*scale).floor() as usize).max(1),((h as f64*scale).floor() as usize).max(1))
+}
+#[cfg(target_os="windows")]
+fn fit_window(win:&Window,w:usize,h:usize){
+ use std::ffi::c_void;
+ #[repr(C)] struct Rect{left:i32,top:i32,right:i32,bottom:i32}
+ #[link(name="user32")] extern "system"{
+  fn GetWindowRect(hwnd:*mut c_void,rect:*mut Rect)->i32;
+  fn GetClientRect(hwnd:*mut c_void,rect:*mut Rect)->i32;
+  fn SystemParametersInfoW(action:u32,param:u32,data:*mut c_void,flags:u32)->i32;
+  fn SetWindowPos(hwnd:*mut c_void,after:*mut c_void,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32;
+ }
+ unsafe {
+  let hwnd=win.get_window_handle(); if hwnd.is_null(){return}
+  let mut outer=Rect{left:0,top:0,right:0,bottom:0};
+  let mut inner=Rect{left:0,top:0,right:0,bottom:0};
+  let mut work=Rect{left:0,top:0,right:0,bottom:0};
+  if GetWindowRect(hwnd,&mut outer)==0||GetClientRect(hwnd,&mut inner)==0||SystemParametersInfoW(0x0030,0,(&mut work as *mut Rect).cast(),0)==0{return}
+  let border_w=((outer.right-outer.left)-(inner.right-inner.left)).max(0);
+  let border_h=((outer.bottom-outer.top)-(inner.bottom-inner.top)).max(0);
+  let avail_w=(work.right-work.left-border_w-12).max(1) as usize;
+  let avail_h=(work.bottom-work.top-border_h-12).max(1) as usize;
+  let (vw,vh)=fit_video_size(w,h,avail_w,avail_h);
+  let ww=vw as i32+border_w;let wh=vh as i32+border_h;
+  let x=work.left+(work.right-work.left-ww)/2;let y=work.top+(work.bottom-work.top-wh)/2;
+  SetWindowPos(hwnd,std::ptr::null_mut(),x,y,ww,wh,0x0004|0x0010);
+ }
+}
+#[cfg(not(target_os="windows"))]
+fn fit_window(_win:&Window,_w:usize,_h:usize){}
+
 fn main(){
- let mut win=match Window::new("YuuZCast Rust 4.2 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
+ let mut win=match Window::new("YuuZCast Rust 4.3 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
  win.set_target_fps(60);
  let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));discover(tx.clone(),quit.clone());
  let audio:Audio=Arc::new(Mutex::new(VecDeque::with_capacity(20000)));let stream=audio_stream(audio.clone()).ok();let latest:Latest=Arc::new(Mutex::new(None));
  let mut peers:Vec<(Peer,Instant)>=Vec::new();let mut input=String::new();let mut status=String::from("Searching for phones on local network...");
- let mut cancel:Option<Arc<AtomicBool>>=None;let mut buf=vec![0;W*H];let mut mouse_down=false;let mut frame:Option<Frame>=None;let mut selected:Option<Ipv4Addr>=None;let mut last_size=(0usize,0usize);let mut video_mode=false;
+ let mut cancel:Option<Arc<AtomicBool>>=None;let mut buf=vec![0;W*H];let mut mouse_down=false;let mut frame:Option<Frame>=None;let mut selected:Option<Ipv4Addr>=None;let mut last_size=(0usize,0usize);let mut video_mode=false;let mut source_size=(0usize,0usize);
  while win.is_open(){
   for event in rx.try_iter(){match event{Event::Found(p)=>{if let Some(v)=peers.iter_mut().find(|v|v.0.ip==p.ip){*v=(p,Instant::now());}else if peers.len()<32{peers.push((p,Instant::now()));}},Event::Status(s)=>status=s,Event::Done=>{cancel=None;frame=None;selected=None;}}}
   peers.retain(|p|p.1.elapsed()<Duration::from_secs(12));
@@ -124,21 +159,23 @@ fn main(){
   }
   let mut new_frame=false;if let Ok(mut f)=latest.try_lock(){if let Some(new)=f.take(){frame=Some(new);new_frame=true;}}
   if cancel.is_some()&&frame.is_some(){
-   let f=frame.as_ref().unwrap();let size=win.get_size();if !video_mode{win.set_title("YuuZCast Rust 4.2 | HD Viewer");video_mode=true;}
+   let f=frame.as_ref().unwrap();let source=(f.w,f.h);let refit=win.is_key_pressed(Key::F2,KeyRepeat::No);if !video_mode||source_size!=source||refit{fit_window(&win,f.w,f.h);source_size=source;video_mode=true;}let size=win.get_size();if new_frame&&last_size!=size||last_size!=(size.0,size.1){win.set_title(&format!("YuuZCast HD | source {}x{} | window {}x{} | F2 fit",f.w,f.h,size.0,size.1));}
    if new_frame||last_size!=size{last_size=size;if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}}else{win.update();}
    continue
   }
-  video_mode=false;last_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.2",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
+  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.3",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
   label(&mut buf,24,114,"AVAILABLE PHONES (CLICK TO CONNECT)",1,0x9fb0bf);
   for (i,(p,_)) in peers.iter().take(4).enumerate(){let y=132+i*40;rect(&mut buf,24,y,672,34,0x242d34);label(&mut buf,36,y+11,&format!("{}  -  {}",p.name,p.ip),1,0xdce8ef);}
   if peers.is_empty(){label(&mut buf,36,149,"No device yet. Start mirroring on phone.",1,0xa5b5c2);}
   label(&mut buf,24,305,"MANUAL IP (LAN / USB GATEWAY / VPN)",1,0x9fb0bf);
   rect(&mut buf,24,322,490,44,0x252c35);label(&mut buf,36,336,if input.is_empty(){"Type phone IP"}else{&input},2,0xe6edf4);rect(&mut buf,530,322,166,44,0x87d9bf);label(&mut buf,544,336,"CONNECT",2,0x142720);
   label(&mut buf,24,382,&status,1,0xe6edf4);label(&mut buf,24,402,if stream.is_some(){"Audio ready | USB requires tethering | Esc to stop"}else{"Audio output unavailable | USB requires tethering"},1,0x91a5b1);
-  win.set_title("YuuZCast Rust 4.2 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
+  win.set_title("YuuZCast Rust 4.3 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
  }
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
 }
 #[cfg(test)] mod tests{use super::*;#[test]fn lengths(){assert_eq!(packet_len(9u32.to_be_bytes()).unwrap(),9);assert!(packet_len(8u32.to_be_bytes()).is_err());assert!(packet_len(u32::MAX.to_be_bytes()).is_err());}#[test]fn addresses(){assert!(local_ip("192.168.42.129".parse().unwrap()));assert!(local_ip("100.64.0.1".parse().unwrap()));assert!(!local_ip("8.8.8.8".parse().unwrap()));}}
 
 #[cfg(test)] mod video_tests {use super::*;#[test]fn decode_baseline_picture(){let packet:[u8;67]=[0,0,0,1,103,66,192,10,220,71,176,17,0,0,3,0,1,0,0,3,0,60,143,18,39,128,0,0,0,1,104,206,15,44,128,0,0,1,101,136,132,4,188,70,40,0,10,139,199,0,1,40,216,224,0,47,173,39,39,39,93,117,215,93,117,215,128];let mut d=Decoder::new().unwrap();let y=d.decode(&packet).expect("H264 decode failed").expect("no picture from IDR");assert_eq!(y.dimensions(),(64,48));let mut rgb=vec![0u8;64*48*3];y.write_rgb8(&mut rgb);assert!(rgb[0]>rgb[1].saturating_add(80));}}
+
+#[cfg(test)] mod fit_tests{use super::*;#[test] fn native_fit(){assert_eq!(fit_video_size(1280,720,1400,800),(1280,720));assert_eq!(fit_video_size(1920,1080,1280,720),(1280,720));assert_eq!(fit_video_size(720,1600,1300,640),(288,640));}}
