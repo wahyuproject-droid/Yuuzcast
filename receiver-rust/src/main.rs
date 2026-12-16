@@ -67,7 +67,7 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
    let _=s.set_nodelay(true);let _=s.set_read_timeout(Some(Duration::from_millis(400)));let _=s.set_write_timeout(Some(Duration::from_secs(3)));
    let mut hello=[0u8;36];hello[..4].copy_from_slice(b"YUZ2");hello[4..].copy_from_slice(&token);s.write_all(&hello).map_err(|e|e.to_string())?;
    let mut head=[0u8;4];exact(&mut s,&mut head,&stop,Duration::from_secs(40)).map_err(|e|e.to_string())?;
-   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.1".into()});}
+   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.2".into()});}
    exact(&mut s,&mut token,&stop,Duration::from_secs(4)).map_err(|e|e.to_string())?;paired=true;
    let mut d=Decoder::new().map_err(|e|e.to_string())?;
    let _=tx.send(Event::Status("Connected | Esc to disconnect".into()));
@@ -105,12 +105,12 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
 fn rect(buf:&mut[u32],x:usize,y:usize,w:usize,h:usize,c:u32){for yy in y..(y+h).min(H){let start=yy*W+x.min(W);let end=yy*W+(x+w).min(W);buf[start..end].fill(c)}}
 fn label(buf:&mut[u32],x:usize,y:usize,s:&str,scale:usize,c:u32){for (i,ch) in s.chars().enumerate(){let xx=x+i*8*scale;if xx+8*scale>W{break}if let Some(g)=BASIC_FONTS.get(ch){for (row,bits) in g.iter().enumerate(){for bit in 0..8{if bits&(1<<bit)!=0{rect(buf,xx+bit*scale,y+row*scale,scale,scale,c)}}}}}}
 fn main(){
- let mut win=match Window::new("YuuZCast Rust 4.1 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
+ let mut win=match Window::new("YuuZCast Rust 4.2 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
  win.set_target_fps(60);
  let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));discover(tx.clone(),quit.clone());
  let audio:Audio=Arc::new(Mutex::new(VecDeque::with_capacity(20000)));let stream=audio_stream(audio.clone()).ok();let latest:Latest=Arc::new(Mutex::new(None));
  let mut peers:Vec<(Peer,Instant)>=Vec::new();let mut input=String::new();let mut status=String::from("Searching for phones on local network...");
- let mut cancel:Option<Arc<AtomicBool>>=None;let mut buf=vec![0;W*H];let mut mouse_down=false;let mut frame:Option<Frame>=None;let mut selected:Option<Ipv4Addr>=None;
+ let mut cancel:Option<Arc<AtomicBool>>=None;let mut buf=vec![0;W*H];let mut mouse_down=false;let mut frame:Option<Frame>=None;let mut selected:Option<Ipv4Addr>=None;let mut last_size=(0usize,0usize);let mut video_mode=false;
  while win.is_open(){
   for event in rx.try_iter(){match event{Event::Found(p)=>{if let Some(v)=peers.iter_mut().find(|v|v.0.ip==p.ip){*v=(p,Instant::now());}else if peers.len()<32{peers.push((p,Instant::now()));}},Event::Status(s)=>status=s,Event::Done=>{cancel=None;frame=None;selected=None;}}}
   peers.retain(|p|p.1.elapsed()<Duration::from_secs(12));
@@ -122,20 +122,20 @@ fn main(){
    if pressed{if let Some((x,y))=mouse{if x>=24.0&&x<696.0&&y>=132.0&&y<292.0{let idx=((y-132.0)/40.0) as usize;if let Some((p,_))=peers.get(idx){input=p.ip.to_string();connect=true;}}else if x>=530.0&&y>=322.0&&y<366.0{connect=true;}}}
    if connect {match input.parse::<Ipv4Addr>(){Ok(ip) if local_ip(ip)=>{let c=Arc::new(AtomicBool::new(false));cancel=Some(c.clone());selected=Some(ip);frame=None;receive(ip,c,latest.clone(),audio.clone(),tx.clone());},_=>status="Enter a valid private LAN / VPN IPv4 address".into()}}
   }
-  if let Ok(mut f)=latest.try_lock(){if let Some(new)=f.take(){frame=Some(new);}}
+  let mut new_frame=false;if let Ok(mut f)=latest.try_lock(){if let Some(new)=f.take(){frame=Some(new);new_frame=true;}}
   if cancel.is_some()&&frame.is_some(){
-   let f=frame.as_ref().unwrap();win.set_title(&format!("YuuZCast Rust | {}x{} | {} | Esc: disconnect",f.w,f.h,selected.map(|x|x.to_string()).unwrap_or_default()));
-   if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}
+   let f=frame.as_ref().unwrap();let size=win.get_size();if !video_mode{win.set_title("YuuZCast Rust 4.2 | HD Viewer");video_mode=true;}
+   if new_frame||last_size!=size{last_size=size;if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}}else{win.update();}
    continue
   }
-  buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.1",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
+  video_mode=false;last_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.2",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
   label(&mut buf,24,114,"AVAILABLE PHONES (CLICK TO CONNECT)",1,0x9fb0bf);
   for (i,(p,_)) in peers.iter().take(4).enumerate(){let y=132+i*40;rect(&mut buf,24,y,672,34,0x242d34);label(&mut buf,36,y+11,&format!("{}  -  {}",p.name,p.ip),1,0xdce8ef);}
   if peers.is_empty(){label(&mut buf,36,149,"No device yet. Start mirroring on phone.",1,0xa5b5c2);}
   label(&mut buf,24,305,"MANUAL IP (LAN / USB GATEWAY / VPN)",1,0x9fb0bf);
   rect(&mut buf,24,322,490,44,0x252c35);label(&mut buf,36,336,if input.is_empty(){"Type phone IP"}else{&input},2,0xe6edf4);rect(&mut buf,530,322,166,44,0x87d9bf);label(&mut buf,544,336,"CONNECT",2,0x142720);
   label(&mut buf,24,382,&status,1,0xe6edf4);label(&mut buf,24,402,if stream.is_some(){"Audio ready | USB requires tethering | Esc to stop"}else{"Audio output unavailable | USB requires tethering"},1,0x91a5b1);
-  win.set_title("YuuZCast Rust 4.1 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
+  win.set_title("YuuZCast Rust 4.2 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
  }
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
 }
