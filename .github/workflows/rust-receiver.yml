@@ -1,0 +1,35 @@
+name: Build Rust receiver
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'receiver-rust/**'
+      - '.github/workflows/rust-receiver.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup update stable
+      - name: Test Rust receiver
+        working-directory: receiver-rust
+        run: cargo +stable test --release
+      - name: Build native EXE
+        working-directory: receiver-rust
+        run: cargo +stable build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item receiver-rust/target/release/yuuzcast-rust.exe dist/YuuZCast-Rust-v4.exe
+          Copy-Item receiver-rust/README.md dist/README.md
+          Get-FileHash dist/YuuZCast-Rust-v4.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YuuZCast-Rust-Windows
+          path: dist/
+          if-no-files-found: error
