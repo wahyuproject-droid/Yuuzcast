@@ -14,7 +14,7 @@ import java.util.*;
 
 public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView state, address; private Spinner quality, orientation; private Switch audio; private Button start, stop;
+    private android.app.AlertDialog pairDialog; private CastService.PairRequest shown; private TextView state, address; private Spinner quality, orientation; private Switch audio; private Button start, stop;
     private final int bg=0xff111418, panel=0xff20262d, mint=0xff78e0bc, white=0xffeef4f5, gray=0xffacbac3;
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
@@ -23,7 +23,7 @@ public class MainActivity extends Activity {
     private Spinner spinner(String[] values){Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,values);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;}
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(bg);LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(22),dp(24),dp(22),dp(18));scroll.addView(root);setContentView(scroll);
-        add(root,text("YUUZ / OFFLINE LINK",12,mint,true),12);add(root,text("Cast Lite",34,white,true),4);add(root,text("Screen mirroring • local network",14,gray,false),22);
+        add(root,text("YUUZ / AUTO DISCOVERY 2.0",12,mint,true),12);add(root,text("Cast Lite",34,white,true),4);add(root,text("Screen mirroring • tanpa IP & PIN",14,gray,false),22);
         LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(16),dp(16),dp(16),dp(16));card.setBackground(rounded(panel));add(root,card,20);
         state=text("IDLE",14,mint,true);add(card,state,10);address=text("Aktifkan hotspot HP, sambungkan laptop.",14,white,false);address.setTextIsSelectable(true);add(card,address,0);
         add(root,text("KUALITAS VIDEO",12,gray,true),3);quality=spinner(new String[]{"Ultra Lite • 480p / 30 FPS / 2 Mbps","Gaming Lite • 720p / 30 FPS / 4 Mbps","Gaming Smooth • 720p / 60 FPS / 6 Mbps","HD • 1080p / 30 FPS / 8 Mbps","Ultra HD • 1080p / 60 FPS / 12 Mbps"});quality.setSelection(1);add(root,quality,12);
@@ -31,15 +31,16 @@ public class MainActivity extends Activity {
         audio=new Switch(this);audio.setText("Audio internal game");audio.setTextColor(white);audio.setChecked(true);add(root,audio,20);
         start=new Button(this);start.setText("START MIRRORING");start.setTextColor(bg);start.setBackground(rounded(mint));start.setOnClickListener(v->begin());add(root,start,8);
         stop=new Button(this);stop.setText("STOP");stop.setOnClickListener(v->stopService(new Intent(this,CastService.class)));add(root,stop,16);
-        add(root,text("1. Hubungkan laptop ke hotspot HP (internet tidak wajib).\n2. Start dan izinkan berbagi seluruh layar.\n3. Buka receiver Windows, isi IP dan PIN.\n4. Buka game. Untuk ganti orientasi, stop dan mulai lagi.",14,gray,false),12);
+        add(root,text("1. Hubungkan laptop ke hotspot HP (internet tidak wajib).\n2. Start dan izinkan berbagi seluruh layar.\n3. Buka receiver Windows, pilih nama HP dan tekan Connect. Setujui permintaan di HP.\n4. Buka game. Untuk ganti orientasi, stop dan mulai lagi.",14,gray,false),12);
         add(root,text("Gunakan jaringan pribadi. Audio hanya dari aplikasi yang mengizinkan capture; layar terlindungi dapat hitam.",12,gray,false),0);
     }
     private void begin(){if(audio.isChecked()&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;} askProjection();}
     private void askProjection(){MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),2);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1){if(g.length==0||g[0]!=PackageManager.PERMISSION_GRANTED)audio.setChecked(false);askProjection();}}
     @Override protected void onActivityResult(int r,int result,Intent data){super.onActivityResult(r,result,data);if(r==2&&result==RESULT_OK&&data!=null){Intent i=new Intent(this,CastService.class);i.putExtra("result",result);i.putExtra("data",data);i.putExtra("quality",quality.getSelectedItemPosition());i.putExtra("portrait",orientation.getSelectedItemPosition()==1);i.putExtra("audio",audio.isChecked());startForegroundService(i);}}
-    private final Runnable refresh=new Runnable(){public void run(){boolean running=CastService.running;start.setEnabled(!running);stop.setEnabled(running);quality.setEnabled(!running);orientation.setEnabled(!running);audio.setEnabled(!running);state.setText(CastService.status);address.setText(running?"IP: "+ips()+"\nPort: 8765   PIN: "+CastService.pin+"\n"+CastService.audioStatus:"IP: "+ips()+"\nHubungkan laptop ke hotspot HP.");handler.postDelayed(this,700);}};
+    private final Runnable refresh=new Runnable(){public void run(){boolean running=CastService.running;start.setEnabled(!running);stop.setEnabled(running);quality.setEnabled(!running);orientation.setEnabled(!running);audio.setEnabled(!running);state.setText(CastService.status);address.setText(running?Build.MANUFACTURER+" "+Build.MODEL+" • Siap ditemukan\n"+CastService.audioStatus:"Hubungkan laptop ke hotspot HP. Tidak perlu internet.");showPair();handler.postDelayed(this,700);}};
+    private void showPair(){CastService.PairRequest r=CastService.pending;if(r==null){if(pairDialog!=null){pairDialog.dismiss();pairDialog=null;}shown=null;return;}if(shown==r)return;if(pairDialog!=null)pairDialog.dismiss();shown=r;pairDialog=new android.app.AlertDialog.Builder(this).setTitle("Sambungkan laptop?").setMessage("Perangkat lokal "+r.peer+" meminta melihat layar HP. Izinkan hanya laptop milikmu.").setPositiveButton("Izinkan",(d,w)->r.answer(true)).setNegativeButton("Tolak",(d,w)->r.answer(false)).setOnCancelListener(d->r.answer(false)).show();}
     @Override protected void onResume(){super.onResume();handler.post(refresh);}
-    @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
+    @Override protected void onPause(){handler.removeCallbacks(refresh);if(pairDialog!=null){pairDialog.dismiss();pairDialog=null;shown=null;}super.onPause();}
     static String ips(){ArrayList<String> list=new ArrayList<>();try{for(NetworkInterface n:Collections.list(NetworkInterface.getNetworkInterfaces())){if(!n.isUp()||n.isLoopback())continue;for(InetAddress a:Collections.list(n.getInetAddresses()))if(a instanceof Inet4Address&&a.isSiteLocalAddress())list.add(a.getHostAddress());}}catch(Exception ignored){}return list.isEmpty()?"Belum ada IP lokal":String.join(" / ",list);}
 }
