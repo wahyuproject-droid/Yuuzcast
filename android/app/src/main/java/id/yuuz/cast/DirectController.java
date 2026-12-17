@@ -83,14 +83,16 @@ final class DirectController implements AutoCloseable {
         reverse=true;
         try {
             manager.createGroup(channel,new WifiP2pManager.ActionListener(){
-                public void onSuccess(){show("Grup Direct dibuat. Buka daftar Wi-Fi Windows."); showGroup();}
+                public void onSuccess(){show("Grup Direct dibuat. Buka daftar Wi-Fi Windows."); handler.postDelayed(()->showGroup(),1000); }
                 public void onFailure(int code){show("Gagal membuat grup: "+reason(code));showGroup();}
             });
         } catch(RuntimeException e){show("Direct: "+e.getMessage());}
     }
     private void showGroup(){
+        if(closed || channel==null || !hasPermission())return;
         manager.requestGroupInfo(channel,g->{
-            if(g==null || !g.isGroupOwner())return;
+            if(closed)return;
+            if(g==null || !g.isGroupOwner()){show("Grup belum tersedia. Coba ulang setelah Wi-Fi aktif.");return;}
             new AlertDialog.Builder(activity).setTitle("Direct compatibility")
                 .setMessage("Di Windows pilih jaringan "+g.getNetworkName()+" dengan sandi "+g.getPassphrase()+". Tidak perlu hotspot manual. Setelah tersambung, mulai mirroring dan gunakan EXE biasa tanpa F3.")
                 .setPositiveButton("OK",null).show();
@@ -172,7 +174,7 @@ final class DirectController implements AutoCloseable {
     }
     void disconnect() {
         if (channel == null || !hasPermission()) return;
-        scanning = false; handler.removeCallbacks(poll);
+        reverse=false; scanning = false; handler.removeCallbacks(poll);
         try {
             manager.cancelConnect(channel, null);
             manager.removeGroup(channel, new WifiP2pManager.ActionListener(){
