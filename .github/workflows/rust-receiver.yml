@@ -2,7 +2,7 @@ name: Build Rust receiver
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, wifi-direct-v46]
     paths:
       - 'receiver-rust/**'
       - '.github/workflows/rust-receiver.yml'
@@ -25,11 +25,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item receiver-rust/target/release/yuuzcast-rust.exe dist/YuuZCast-Rust-v4.4.exe
+          Copy-Item receiver-rust/target/release/yuuzcast-rust.exe dist/YuuZCast-Rust-v4.6-beta.exe
           Copy-Item receiver-rust/README.md dist/README.md
-          Get-FileHash dist/YuuZCast-Rust-v4.4.exe -Algorithm SHA256
+          Get-FileHash dist/YuuZCast-Rust-v4.6-beta.exe -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: YuuZCast-Rust-Windows-v4.4
+          name: YuuZCast-Rust-Windows-v4.6-beta
           path: dist/
           if-no-files-found: error

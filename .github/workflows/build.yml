@@ -2,7 +2,7 @@ name: Build YuuZCast APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, wifi-direct-v46]
 permissions:
   contents: read
 jobs:
@@ -36,9 +36,9 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose android/app/build/outputs/apk/debug/app-debug.apk
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/YuuZCast-Lite.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/YuuZCast-Lite-v4.6-beta.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: YuuZCast-Lite-APK
-          path: dist/YuuZCast-Lite.apk
+          name: YuuZCast-Android-v4.6-beta
+          path: dist/YuuZCast-Lite-v4.6-beta.apk
           if-no-files-found: error

@@ -1,2 +1,11 @@
-# YuuZCast Rust 4.0 (preview)
-Native Windows viewer, no Chromium or web UI. Compatible with Android 3.4's YUZ2 protocol. Uses OpenH264 software decoding, minifb native window and CPAL Windows audio. Hardware-accelerated decoding is not implemented yet. Frame slot discards outdated decoded images. Audio output requires a 48 kHz stereo format. USB mode uses Android USB tethering; does not repair Windows USB detection errors. LAN discovery uses broadcast; IP fallback supports private LAN or private VPN. Streams are not encrypted by this app; use a trusted private link only. Press Escape to disconnect. Actual device performance and latency are unverified. No guarantee of zero lag, blur or bugs.
+# YuuZCast 4.6 beta — Wi-Fi Direct
+
+Experimental Android 10+ / Windows 10–11 Wi-Fi Direct mode. No router, hotspot or internet required during local streaming; both Wi-Fi adapters must support P2P and Wi-Fi radios must be enabled. Existing LAN / USB tethering / private VPN modes remain.
+
+1. Turn Wi-Fi on at both ends; turn hotspot off.
+2. Open Windows EXE and click DIRECT (F3).
+3. Open Android APK, grant nearby device permission (location permission on older Android), scan and select your laptop. Confirm the Windows/Android system pairing requests. Some drivers may require an additional OS pairing PIN.
+4. Once linked, press START MIRRORING, approve MediaProjection and select the phone in the EXE. Approve the viewer on the phone. No manual IP or YuuZCast PIN.
+5. Esc to stop viewer; STOP on phone to end capture. PUTUS DIRECT / F3 to disconnect the link.
+
+Use HD Detail 720p/30 for older i3 laptops. Wi-Fi Direct driver compatibility and real-device performance are unverified. APK debug signed for testing; signing key differences may require uninstalling old builds. LAN/VPN stream protocol is not end-to-end encrypted; use trusted networks. No silent capture.

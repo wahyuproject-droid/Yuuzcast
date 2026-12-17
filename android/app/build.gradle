@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'id.yuuz.cast'
  compileSdk 34
- defaultConfig { applicationId 'id.yuuz.cast'; minSdk 29; targetSdk 34; versionCode 11; versionName '4.5.0' }
+ defaultConfig { applicationId 'id.yuuz.cast'; minSdk 29; targetSdk 34; versionCode 12; versionName '4.6.0-beta1' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  buildTypes { release { minifyEnabled false } }
 }

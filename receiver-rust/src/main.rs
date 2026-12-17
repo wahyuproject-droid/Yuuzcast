@@ -5,14 +5,15 @@ use font8x8::{UnicodeFonts, BASIC_FONTS};
 use openh264::{decoder::Decoder, formats::YUVSource};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-const W:usize=720; const H:usize=440;
+mod direct;
+const W:usize=720; const H:usize=470;
 const PORT:u16=8765;
 const MAX_PACKET:usize=8*1024*1024;
 type Audio=Arc<Mutex<VecDeque<i16>>>;
 type Latest=Arc<Mutex<Option<Frame>>>;
 struct Frame { w:usize,h:usize,pixels:Vec<u32> }
 #[derive(Clone)] struct Peer { ip:Ipv4Addr,name:String }
-enum Event { Found(Peer), Status(String), Done }
+enum Event { Found(Peer), Status(String), Direct(String), DirectEnded, Done }
 
 fn local_ip(ip:Ipv4Addr)->bool { let b=ip.octets(); ip.is_private()||(b[0]==100&&(64..=127).contains(&b[1])) }
 fn packet_len(n:[u8;4])->io::Result<usize>{
@@ -26,7 +27,7 @@ fn exact(s:&mut TcpStream, mut buf:&mut [u8], stop:&AtomicBool, timeout:Duration
   match s.read(buf){Ok(0)=>return Err(io::ErrorKind::UnexpectedEof.into()),Ok(n)=>{let tmp=buf;buf=&mut tmp[n..];},Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::TimedOut|io::ErrorKind::Interrupted)=>{},Err(e)=>return Err(e)}
  } Ok(())
 }
-fn discover(tx:mpsc::Sender<Event>,quit:Arc<AtomicBool>){
+fn discover(tx:mpsc::Sender<Event>,quit:Arc<AtomicBool>,targets:Arc<Mutex<Vec<Ipv4Addr>>>){
  thread::spawn(move||{
   let sock=match UdpSocket::bind("0.0.0.0:0"){Ok(s)=>s,Err(_)=>return};let _=sock.set_broadcast(true);let _=sock.set_read_timeout(Some(Duration::from_millis(200)));
   let mut next=Instant::now();let mut b=[0u8;256];
@@ -34,6 +35,7 @@ fn discover(tx:mpsc::Sender<Event>,quit:Arc<AtomicBool>){
    if Instant::now()>=next{
     let _=sock.send_to(b"YUZCAST2?",(Ipv4Addr::BROADCAST,8766));
     if let Ok(interfaces)=if_addrs::get_if_addrs(){for item in interfaces {if let if_addrs::IfAddr::V4(v)=item.addr {if let Some(addr)=v.broadcast {if v.ip.is_private(){let _=sock.send_to(b"YUZCAST2?",(addr,8766));}}}}}
+    if let Ok(ips)=targets.lock(){for &ip in ips.iter(){let _=sock.send_to(b"YUZCAST2?",(ip,8766));}}
     next=Instant::now()+Duration::from_secs(2);
    }
    if let Ok((n,SocketAddr::V4(a)))=sock.recv_from(&mut b){if a.ip().is_private()&&b[..n].starts_with(b"YUZCAST2!"){
@@ -67,7 +69,7 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
    let _=s.set_nodelay(true);let _=s.set_read_timeout(Some(Duration::from_millis(400)));let _=s.set_write_timeout(Some(Duration::from_secs(3)));
    let mut hello=[0u8;36];hello[..4].copy_from_slice(b"YUZ2");hello[4..].copy_from_slice(&token);s.write_all(&hello).map_err(|e|e.to_string())?;
    let mut head=[0u8;4];exact(&mut s,&mut head,&stop,Duration::from_secs(40)).map_err(|e|e.to_string())?;
-   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.4".into()});}
+   if &head!=b"YUZ2"{return Err(if &head==b"DENY"{"Denied or approval expired".into()}else if &head==b"BUSY"{"Phone already connected".into()}else{"Protocol mismatch; use APK 4.6".into()});}
    exact(&mut s,&mut token,&stop,Duration::from_secs(4)).map_err(|e|e.to_string())?;paired=true;
    let mut d=Decoder::new().map_err(|e|e.to_string())?;
    let _=tx.send(Event::Status("Connected | Esc to disconnect".into()));
@@ -140,18 +142,24 @@ fn fit_window(win:&Window,w:usize,h:usize){
 fn fit_window(_win:&Window,_w:usize,_h:usize){}
 
 fn main(){
- let mut win=match Window::new("YuuZCast Rust 4.4 | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
+ let mut win=match Window::new("YuuZCast Rust 4.6 Beta | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
  win.set_target_fps(60);
- let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));discover(tx.clone(),quit.clone());
+ let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));let targets=Arc::new(Mutex::new(Vec::<Ipv4Addr>::new()));discover(tx.clone(),quit.clone(),targets.clone());
+ let mut direct_stop:Option<Arc<AtomicBool>>=None;let mut direct_status=String::from("F3 or click DIRECT to enable offline pairing");
  let audio:Audio=Arc::new(Mutex::new(VecDeque::with_capacity(20000)));let stream=audio_stream(audio.clone()).ok();let latest:Latest=Arc::new(Mutex::new(None));
  let mut peers:Vec<(Peer,Instant)>=Vec::new();let mut input=String::new();let mut status=String::from("Searching for phones on local network...");
  let mut cancel:Option<Arc<AtomicBool>>=None;let mut buf=vec![0;W*H];let mut mouse_down=false;let mut frame:Option<Frame>=None;let mut selected:Option<Ipv4Addr>=None;let mut last_size=(0usize,0usize);let mut video_mode=false;let mut source_size=(0usize,0usize);
  while win.is_open(){
-  for event in rx.try_iter(){match event{Event::Found(p)=>{if let Some(v)=peers.iter_mut().find(|v|v.0.ip==p.ip){*v=(p,Instant::now());}else if peers.len()<32{peers.push((p,Instant::now()));}},Event::Status(s)=>status=s,Event::Done=>{cancel=None;frame=None;selected=None;}}}
+  for event in rx.try_iter(){match event{Event::Found(p)=>{if let Some(v)=peers.iter_mut().find(|v|v.0.ip==p.ip){*v=(p,Instant::now());}else if peers.len()<32{peers.push((p,Instant::now()));}},Event::Status(s)=>status=s,Event::Direct(s)=>direct_status=s,Event::DirectEnded=>{direct_stop=None;},Event::Done=>{cancel=None;frame=None;selected=None;}}}
   peers.retain(|p|p.1.elapsed()<Duration::from_secs(12));
   if win.is_key_pressed(Key::Escape,KeyRepeat::No){if let Some(c)=cancel.as_ref(){c.store(true,Ordering::Relaxed);status="Disconnecting...".into();frame=None;}else{break}}
   let click=win.get_mouse_down(MouseButton::Left);let pressed=click&&!mouse_down;mouse_down=click;let mouse=win.get_mouse_pos(MouseMode::Discard).map(|(x,y)|{let(a,b)=win.get_size();let scale=(a as f32/W as f32).min(b as f32/H as f32);let dx=(a as f32-W as f32*scale)/2.0;let dy=(b as f32-H as f32*scale)/2.0;((x-dx)/scale,(y-dy)/scale)});
   if cancel.is_none(){
+   let direct_click=pressed&&mouse.is_some_and(|(x,y)|x>=530.0&&x<696.0&&y>=420.0&&y<459.0);
+   if direct_click||win.is_key_pressed(Key::F3,KeyRepeat::No){
+    if let Some(s)=direct_stop.as_ref(){s.store(true,Ordering::Relaxed);direct_status="Stopping Direct...".into();}
+    else {let s=Arc::new(AtomicBool::new(false));direct_stop=Some(s.clone());direct_status="Starting Direct...".into();direct::start(tx.clone(),s,targets.clone());}
+   }
    for key in win.get_keys_pressed(KeyRepeat::Yes){let c=match key{Key::Key0|Key::NumPad0=>'0',Key::Key1|Key::NumPad1=>'1',Key::Key2|Key::NumPad2=>'2',Key::Key3|Key::NumPad3=>'3',Key::Key4|Key::NumPad4=>'4',Key::Key5|Key::NumPad5=>'5',Key::Key6|Key::NumPad6=>'6',Key::Key7|Key::NumPad7=>'7',Key::Key8|Key::NumPad8=>'8',Key::Key9|Key::NumPad9=>'9',Key::Period|Key::NumPadDot=>'.',Key::Backspace=>{input.pop();continue},_=>continue};if input.len()<15{input.push(c)}}
    let mut connect=win.is_key_pressed(Key::Enter,KeyRepeat::No);
    if pressed{if let Some((x,y))=mouse{if x>=24.0&&x<696.0&&y>=132.0&&y<292.0{let idx=((y-132.0)/40.0) as usize;if let Some((p,_))=peers.get(idx){input=p.ip.to_string();connect=true;}}else if x>=530.0&&y>=322.0&&y<366.0{connect=true;}}}
@@ -163,15 +171,18 @@ fn main(){
    if new_frame||last_size!=size{last_size=size;if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}}else{win.update();}
    continue
   }
-  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.4",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  USB / LAN / PRIVATE VPN",1,0x9fb0bf);
+  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.6 BETA",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  DIRECT / USB / LAN / VPN",1,0x9fb0bf);
   label(&mut buf,24,114,"AVAILABLE PHONES (CLICK TO CONNECT)",1,0x9fb0bf);
   for (i,(p,_)) in peers.iter().take(4).enumerate(){let y=132+i*40;rect(&mut buf,24,y,672,34,0x242d34);label(&mut buf,36,y+11,&format!("{}  -  {}",p.name,p.ip),1,0xdce8ef);}
   if peers.is_empty(){label(&mut buf,36,149,"No device yet. Start mirroring on phone.",1,0xa5b5c2);}
   label(&mut buf,24,305,"MANUAL IP (LAN / USB GATEWAY / VPN)",1,0x9fb0bf);
   rect(&mut buf,24,322,490,44,0x252c35);label(&mut buf,36,336,if input.is_empty(){"Type phone IP"}else{&input},2,0xe6edf4);rect(&mut buf,530,322,166,44,0x87d9bf);label(&mut buf,544,336,"CONNECT",2,0x142720);
   label(&mut buf,24,382,&status,1,0xe6edf4);label(&mut buf,24,402,if stream.is_some(){"Audio ready | USB requires tethering | Esc to stop"}else{"Audio output unavailable | USB requires tethering"},1,0x91a5b1);
-  win.set_title("YuuZCast Rust 4.4 | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
+  let direct_line:String=direct_status.chars().take(62).collect();label(&mut buf,24,427,&direct_line,1,0xaedccb);
+  rect(&mut buf,530,420,166,39,0x263a36);label(&mut buf,544,433,if direct_stop.is_some(){"STOP F3"}else{"DIRECT F3"},1,0xd9f1e8);
+  win.set_title("YuuZCast Rust 4.6 Beta | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
  }
+ if let Some(s)=direct_stop{s.store(true,Ordering::Relaxed);}
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
 }
 #[cfg(test)] mod tests{use super::*;#[test]fn lengths(){assert_eq!(packet_len(9u32.to_be_bytes()).unwrap(),9);assert!(packet_len(8u32.to_be_bytes()).is_err());assert!(packet_len(u32::MAX.to_be_bytes()).is_err());}#[test]fn addresses(){assert!(local_ip("192.168.42.129".parse().unwrap()));assert!(local_ip("100.64.0.1".parse().unwrap()));assert!(!local_ip("8.8.8.8".parse().unwrap()));}}

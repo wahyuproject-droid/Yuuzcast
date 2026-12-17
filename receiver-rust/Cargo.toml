@@ -1,6 +1,6 @@
 [package]
 name = "yuuzcast-rust"
-version = "4.4.0"
+version = "4.6.0-beta.1"
 edition = "2021"
 
 [dependencies]
@@ -9,6 +9,9 @@ openh264 = { version = "0.9.8", features = ["source"] }
 cpal = "0.15.3"
 if-addrs = "0.13"
 font8x8 = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Devices_Enumeration", "Devices_WiFiDirect", "Foundation", "Foundation_Collections", "Networking", "Win32_System_WinRT"] }
 
 [profile.release]
 opt-level = 3
