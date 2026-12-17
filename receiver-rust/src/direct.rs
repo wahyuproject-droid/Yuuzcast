@@ -94,7 +94,7 @@ mod windows_impl {
                     if s == WiFiDirectAdvertisementPublisherStatus::Started {
                         let _ = tx.send(Event::Direct("Direct ready: scan laptop from APK".into()));
                     } else if s == WiFiDirectAdvertisementPublisherStatus::Aborted {
-                        let _ = tx.send(Event::Direct("Direct unavailable: check Wi-Fi driver / hotspot".into()));
+                        let _ = tx.send(Event::Direct("Direct unavailable: use APK HP host mode, join DIRECT in Windows Wi-Fi, then select phone without F3".into()));
                         break;
                     }
                 }
