@@ -34,11 +34,11 @@ fn discover(tx:mpsc::Sender<Event>,quit:Arc<AtomicBool>,targets:Arc<Mutex<Vec<Ip
   while !quit.load(Ordering::Relaxed){
    if Instant::now()>=next{
     let _=sock.send_to(b"YUZCAST2?",(Ipv4Addr::BROADCAST,8766));
-    if let Ok(interfaces)=if_addrs::get_if_addrs(){for item in interfaces {if let if_addrs::IfAddr::V4(v)=item.addr {if let Some(addr)=v.broadcast {if v.ip.is_private(){let _=sock.send_to(b"YUZCAST2?",(addr,8766));}}}}}
+    if let Ok(interfaces)=if_addrs::get_if_addrs(){for item in interfaces {if let if_addrs::IfAddr::V4(v)=item.addr {if let Some(addr)=v.broadcast {if local_ip(v.ip){let _=sock.send_to(b"YUZCAST2?",(addr,8766));}}}}}
     if let Ok(ips)=targets.lock(){for &ip in ips.iter(){let _=sock.send_to(b"YUZCAST2?",(ip,8766));}}
     next=Instant::now()+Duration::from_secs(2);
    }
-   if let Ok((n,SocketAddr::V4(a)))=sock.recv_from(&mut b){if a.ip().is_private()&&b[..n].starts_with(b"YUZCAST2!"){
+   if let Ok((n,SocketAddr::V4(a)))=sock.recv_from(&mut b){if local_ip(*a.ip())&&b[..n].starts_with(b"YUZCAST2!"){
     let name=String::from_utf8_lossy(&b[9..n]).chars().filter(|c|!c.is_control()).take(40).collect();
     let _=tx.send(Event::Found(Peer{ip:*a.ip(),name}));
    }}
@@ -98,7 +98,7 @@ fn receive(ip:Ipv4Addr, stop:Arc<AtomicBool>, latest:Latest, audio:Audio, tx:mps
   })();
   if let Err(e)=outcome{let _=tx.send(Event::Status(e));}
   if let Ok(mut a)=audio.lock(){a.clear();}
-  if !paired||stop.load(Ordering::Relaxed){break}
+  if stop.load(Ordering::Relaxed){break} if !paired {break}
   for _ in 0..10{if stop.load(Ordering::Relaxed){break}thread::sleep(Duration::from_millis(100));}
  }
  let _=tx.send(Event::Done);
@@ -142,15 +142,15 @@ fn fit_window(win:&Window,w:usize,h:usize){
 fn fit_window(_win:&Window,_w:usize,_h:usize){}
 
 fn main(){
- let mut win=match Window::new("YuuZCast Rust 4.6 Beta | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
+ let mut win=match Window::new("YuuZCast Rust 4.8 Preview | Native",W,H,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..WindowOptions::default()}){Ok(w)=>w,Err(_)=>return};
  win.set_target_fps(60);
  let(tx,rx)=mpsc::channel();let quit=Arc::new(AtomicBool::new(false));let targets=Arc::new(Mutex::new(Vec::<Ipv4Addr>::new()));discover(tx.clone(),quit.clone(),targets.clone());
- let mut direct_stop:Option<Arc<AtomicBool>>=None;let mut direct_status=String::from("F3 or click DIRECT to enable offline pairing");
+ let mut direct_stop:Option<Arc<AtomicBool>>=None;let mut direct_status=String::from("F3: laptop host | APK HP host: join DIRECT in Wi-Fi");
  let audio:Audio=Arc::new(Mutex::new(VecDeque::with_capacity(20000)));let stream=audio_stream(audio.clone()).ok();let latest:Latest=Arc::new(Mutex::new(None));
  let mut peers:Vec<(Peer,Instant)>=Vec::new();let mut input=String::new();let mut status=String::from("Searching for phones on local network...");
  let mut cancel:Option<Arc<AtomicBool>>=None;let mut buf=vec![0;W*H];let mut mouse_down=false;let mut frame:Option<Frame>=None;let mut selected:Option<Ipv4Addr>=None;let mut last_size=(0usize,0usize);let mut video_mode=false;let mut source_size=(0usize,0usize);
  while win.is_open(){
-  for event in rx.try_iter(){match event{Event::Found(p)=>{if let Some(v)=peers.iter_mut().find(|v|v.0.ip==p.ip){*v=(p,Instant::now());}else if peers.len()<32{peers.push((p,Instant::now()));}},Event::Status(s)=>status=s,Event::Direct(s)=>direct_status=s,Event::DirectEnded=>{direct_stop=None;},Event::Done=>{cancel=None;frame=None;selected=None;}}}
+  for event in rx.try_iter(){match event{Event::Found(p)=>{if let Some(v)=peers.iter_mut().find(|v|v.0.ip==p.ip){*v=(p,Instant::now());}else if peers.len()<32{peers.push((p,Instant::now()));}},Event::Status(s)=>status=s,Event::Direct(s)=>direct_status=s,Event::DirectEnded=>{direct_stop=None;},Event::Done=>{cancel=None;frame=None;selected=None;if let Ok(mut f)=latest.lock(){*f=None;}}}}
   peers.retain(|p|p.1.elapsed()<Duration::from_secs(12));
   if win.is_key_pressed(Key::Escape,KeyRepeat::No){if let Some(c)=cancel.as_ref(){c.store(true,Ordering::Relaxed);status="Disconnecting...".into();frame=None;}else{break}}
   let click=win.get_mouse_down(MouseButton::Left);let pressed=click&&!mouse_down;mouse_down=click;let mouse=win.get_mouse_pos(MouseMode::Discard).map(|(x,y)|{let(a,b)=win.get_size();let scale=(a as f32/W as f32).min(b as f32/H as f32);let dx=(a as f32-W as f32*scale)/2.0;let dy=(b as f32-H as f32*scale)/2.0;((x-dx)/scale,(y-dy)/scale)});
@@ -171,16 +171,16 @@ fn main(){
    if new_frame||last_size!=size{last_size=size;if win.update_with_buffer(&f.pixels,f.w,f.h).is_err(){break}}else{win.update();}
    continue
   }
-  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.6 BETA",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  DIRECT / USB / LAN / VPN",1,0x9fb0bf);
+  if video_mode{fit_window(&win,W,H);}video_mode=false;last_size=(0,0);source_size=(0,0);buf.fill(0x11151a);rect(&mut buf,24,24,672,78,0x20262d);label(&mut buf,40,36,"YUUZCAST / RUST 4.8 PREVIEW",2,0xe8eef4);label(&mut buf,40,73,"NATIVE VIEWER  |  DIRECT / USB / LAN / VPN",1,0x9fb0bf);
   label(&mut buf,24,114,"AVAILABLE PHONES (CLICK TO CONNECT)",1,0x9fb0bf);
   for (i,(p,_)) in peers.iter().take(4).enumerate(){let y=132+i*40;rect(&mut buf,24,y,672,34,0x242d34);label(&mut buf,36,y+11,&format!("{}  -  {}",p.name,p.ip),1,0xdce8ef);}
-  if peers.is_empty(){label(&mut buf,36,149,"No device yet. Start mirroring on phone.",1,0xa5b5c2);}
-  label(&mut buf,24,305,"MANUAL IP (LAN / USB GATEWAY / VPN)",1,0x9fb0bf);
+  if peers.is_empty(){label(&mut buf,36,149,"No device? Join phone DIRECT Wi-Fi or enter phone IP.",1,0xa5b5c2);}
+  label(&mut buf,24,305,"MANUAL IP (DIRECT / LAN / USB / VPN)",1,0x9fb0bf);
   rect(&mut buf,24,322,490,44,0x252c35);label(&mut buf,36,336,if input.is_empty(){"Type phone IP"}else{&input},2,0xe6edf4);rect(&mut buf,530,322,166,44,0x87d9bf);label(&mut buf,544,336,"CONNECT",2,0x142720);
   label(&mut buf,24,382,&status,1,0xe6edf4);label(&mut buf,24,402,if stream.is_some(){"Audio ready | USB requires tethering | Esc to stop"}else{"Audio output unavailable | USB requires tethering"},1,0x91a5b1);
   let direct_line:String=direct_status.chars().take(62).collect();label(&mut buf,24,427,&direct_line,1,0xaedccb);
   rect(&mut buf,530,420,166,39,0x263a36);label(&mut buf,544,433,if direct_stop.is_some(){"STOP F3"}else{"DIRECT F3"},1,0xd9f1e8);
-  win.set_title("YuuZCast Rust 4.6 Beta | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
+  win.set_title("YuuZCast Rust 4.8 Preview | Native");if win.update_with_buffer(&buf,W,H).is_err(){break}
  }
  if let Some(s)=direct_stop{s.store(true,Ordering::Relaxed);}
  quit.store(true,Ordering::Relaxed);if let Some(c)=cancel{c.store(true,Ordering::Relaxed)}
