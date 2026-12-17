@@ -27,7 +27,7 @@ final class DirectController implements AutoCloseable {
     private final ArrayList<WifiP2pDevice> peers = new ArrayList<>();
     private ArrayAdapter<String> adapter;
     private AlertDialog picker;
-    private boolean registered, closed, scanning, linked;
+    private boolean registered, closed, scanning, linked, reverse;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (!hasPermission() || channel == null || closed) return;
@@ -67,7 +67,7 @@ final class DirectController implements AutoCloseable {
             activity.requestPermissions(new String[]{permission()}, PERMISSION_REQUEST);
             return;
         }
-        openPicker();
+        new AlertDialog.Builder(activity).setTitle("Mode Direct").setItems(new String[]{"HP sebagai host (compatibility)","Laptop sebagai host"}, (d,i)->{if(i==0) host();else openPicker();}).show();
     }
     void permissionResult() {
         if (hasPermission()) find();
@@ -79,7 +79,25 @@ final class DirectController implements AutoCloseable {
         if (code == WifiP2pManager.BUSY) return "perangkat sibuk; matikan hotspot, lalu coba lagi";
         return "kode " + code + "; cek Wi-Fi dan pengaturan lokasi";
     }
+    private void host() {
+        reverse=true;
+        try {
+            manager.createGroup(channel,new WifiP2pManager.ActionListener(){
+                public void onSuccess(){show("Grup Direct dibuat. Buka daftar Wi-Fi Windows."); showGroup();}
+                public void onFailure(int code){show("Gagal membuat grup: "+reason(code));showGroup();}
+            });
+        } catch(RuntimeException e){show("Direct: "+e.getMessage());}
+    }
+    private void showGroup(){
+        manager.requestGroupInfo(channel,g->{
+            if(g==null || !g.isGroupOwner())return;
+            new AlertDialog.Builder(activity).setTitle("Direct compatibility")
+                .setMessage("Di Windows pilih jaringan "+g.getNetworkName()+" dengan sandi "+g.getPassphrase()+". Tidak perlu hotspot manual. Setelah tersambung, mulai mirroring dan gunakan EXE biasa tanpa F3.")
+                .setPositiveButton("OK",null).show();
+        });
+    }
     private void openPicker() {
+        reverse=false;
         if (picker != null) picker.dismiss();
         peers.clear();
         adapter = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1, new ArrayList<String>());
@@ -145,7 +163,7 @@ final class DirectController implements AutoCloseable {
             manager.requestConnectionInfo(channel, info -> {
                 if (info != null && info.groupFormed) {
                     linked = true;
-                    show("Direct terhubung. Tekan START MIRRORING, lalu pilih HP di EXE.");
+                    show(reverse?"Grup Direct HP aktif. Sambungkan Windows ke jaringan Direct, lalu START MIRRORING.":"Direct terhubung. Tekan START MIRRORING, lalu pilih HP di EXE.");
                 } else if(linked) {
                     linked = false; show("Direct terputus. Cari laptop lagi.");
                 }
