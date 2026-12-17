@@ -1,0 +1,35 @@
+name: Export full source ZIPs
+on:
+  push:
+    branches: [source-export-v45-v44]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9f624718537a500ca451e716c368dbf466669da2
+      - name: Prepare separate full source trees
+        run: |
+          mkdir -p /tmp/android-full /tmp/exe-full
+          git archive HEAD android .github/workflows/build.yml | tar -x -C /tmp/android-full
+          git archive HEAD receiver-rust .github/workflows/rust-receiver.yml | tar -x -C /tmp/exe-full
+          test -f /tmp/android-full/android/app/src/main/java/id/yuuz/cast/CastService.java
+          test -f /tmp/exe-full/receiver-rust/src/main.rs
+          printf '%s\n' 'YuuZCast Android v4.5.0' 'Build: gradle -p android :app:assembleDebug (Java 17, Android SDK 34, Gradle 8.7).' 'Source snapshot: 9f624718537a500ca451e716c368dbf466669da2' > /tmp/android-full/BUILD.txt
+          printf '%s\n' 'YuuZCast Rust v4.4.0' 'Build on Windows: cd receiver-rust; cargo build --release' 'Tests: cargo test --release' 'Source snapshot: 9f624718537a500ca451e716c368dbf466669da2' > /tmp/exe-full/BUILD.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android Full
+          path: /tmp/android-full/
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EXE Full
+          path: /tmp/exe-full/
+          include-hidden-files: true
+          if-no-files-found: error
